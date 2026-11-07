@@ -1,8 +1,8 @@
 // src/pages/notebooks/components/MindMapViewer.tsx
 // ─────────────────────────────────────────────────────────────────────────────
-// Interactive, beautifully balanced Mind Map viewer using @xyflow/react.
-// Supports bilateral (center-outward) layout, horizontal tree mode, branch
-// collapse/expand, concept search highlighting, and full-screen canvas mode.
+// Interactive Mind Map viewer using @xyflow/react.
+// Bilateral layout (branches left + right of center), collapse/expand,
+// concept search highlighting, and full-screen canvas mode.
 // ─────────────────────────────────────────────────────────────────────────────
 import { useMemo, useState, useEffect, useCallback } from "react";
 import {
@@ -18,6 +18,7 @@ import {
   Handle,
   Position,
   NodeProps,
+  ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
@@ -79,7 +80,8 @@ const BRANCH_PALETTE = [
   "#e11d48", // Rose
 ];
 
-// Custom node component with handle placement based on branch direction
+// ─── Node Components ────────────────────────────────────────────────────────
+
 function MindMapNodeComponent({ data }: NodeProps) {
   const {
     label,
@@ -98,14 +100,14 @@ function MindMapNodeComponent({ data }: NodeProps) {
     onToggleCollapse,
   } = data as any;
 
-  // 1. Root Node (Central Topic)
+  // Root Node
   if (isRoot) {
     return (
       <div
         className={cn(
           "rounded-2xl px-5 py-4 shadow-xl text-center border-2 transition-all duration-200 select-none",
           "bg-gradient-to-br from-card via-card/95 to-card/70 backdrop-blur-md",
-          "border-indigo-500/70 shadow-indigo-500/20 min-w-[220px] max-w-[300px]",
+          "border-indigo-500/70 shadow-indigo-500/20 min-w-[200px] max-w-[280px]",
           isSearching && !matchesSearch && "opacity-30",
           isSearching && matchesSearch && "ring-2 ring-indigo-500 shadow-indigo-500/40"
         )}
@@ -120,9 +122,7 @@ function MindMapNodeComponent({ data }: NodeProps) {
           <Sparkles className="h-3 w-3" />
           <span>Central Topic</span>
         </div>
-        <h4 className="font-bold text-sm leading-snug text-foreground">
-          {label}
-        </h4>
+        <h4 className="font-bold text-sm leading-snug text-foreground">{label}</h4>
         {description && (
           <p className="text-[11px] text-muted-foreground mt-1 line-clamp-2 leading-tight">
             {description}
@@ -143,21 +143,18 @@ function MindMapNodeComponent({ data }: NodeProps) {
     );
   }
 
-  // 2. Primary Branch Node (Depth 1)
+  // Primary Branch (Depth 1)
   if (depth === 1) {
     const isRight = direction === "right";
     return (
       <div
         className={cn(
-          "rounded-xl px-4 py-3 shadow-md border-2 transition-all duration-200 select-none min-w-[180px] max-w-[260px]",
+          "rounded-xl px-4 py-3 shadow-md border-2 transition-all duration-200 select-none min-w-[160px] max-w-[240px]",
           "bg-card/90 backdrop-blur-sm hover:shadow-xl hover:scale-[1.02]",
           isSearching && !matchesSearch && "opacity-25 grayscale",
           isSearching && matchesSearch && "ring-2 ring-indigo-500 shadow-indigo-500/30"
         )}
-        style={{
-          borderColor: color || "#6366f1",
-          boxShadow: `0 4px 14px -3px ${color}25`,
-        }}
+        style={{ borderColor: color, boxShadow: `0 4px 14px -3px ${color}25` }}
       >
         <Handle
           id={isRight ? "left" : "right"}
@@ -166,7 +163,6 @@ function MindMapNodeComponent({ data }: NodeProps) {
           className="!w-2 !h-2 !border !border-background"
           style={{ backgroundColor: color }}
         />
-
         <div className="flex items-center justify-between gap-1 mb-1">
           <span
             className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded"
@@ -176,21 +172,18 @@ function MindMapNodeComponent({ data }: NodeProps) {
           </span>
           {hasChildren && (
             <Badge variant="outline" className="text-[10px] h-4 px-1.5 font-normal">
-              {childCount} {childCount === 1 ? "item" : "items"}
+              {childCount}
             </Badge>
           )}
         </div>
-
         <p className="text-xs font-bold leading-snug" style={{ color }}>
           {label}
         </p>
-
         {description && (
           <p className="text-[10px] text-muted-foreground mt-1 line-clamp-2 leading-tight">
             {description}
           </p>
         )}
-
         {hasChildren && (
           <button
             onClick={(e) => {
@@ -213,7 +206,6 @@ function MindMapNodeComponent({ data }: NodeProps) {
             )}
           </button>
         )}
-
         {hasChildren && !isCollapsed && (
           <Handle
             id={isRight ? "right" : "left"}
@@ -227,20 +219,17 @@ function MindMapNodeComponent({ data }: NodeProps) {
     );
   }
 
-  // 3. Leaf / Sub-topic Node (Depth 2+)
+  // Leaf / Sub-topic (Depth 2+)
   const isRight = direction === "right";
   return (
     <div
       className={cn(
-        "rounded-lg px-3 py-2 shadow-sm border transition-all duration-150 select-none min-w-[150px] max-w-[220px]",
+        "rounded-lg px-3 py-2 shadow-sm border transition-all duration-150 select-none min-w-[140px] max-w-[210px]",
         "bg-card/85 backdrop-blur-sm hover:shadow-md hover:scale-[1.02]",
         isSearching && !matchesSearch && "opacity-25 grayscale",
         isSearching && matchesSearch && "ring-2 ring-indigo-500 shadow-indigo-500/30"
       )}
-      style={{
-        borderColor: color + "60",
-        background: color + "0c",
-      }}
+      style={{ borderColor: color + "60", background: color + "0c" }}
     >
       <Handle
         id={isRight ? "left" : "right"}
@@ -272,31 +261,27 @@ function MindMapNodeComponent({ data }: NodeProps) {
 
 const nodeTypes = { mindmap: MindMapNodeComponent };
 
-// Helper: Count total nodes in graph
+// ─── Layout Helpers ──────────────────────────────────────────────────────────
+
 function countTotalNodes(node: MindMapNode): number {
   if (!node.children?.length) return 1;
   return 1 + node.children.reduce((acc, c) => acc + countTotalNodes(c), 0);
 }
 
-// Helper: Count visible leaves considering collapsed state
 function getVisibleLeafCount(node: MindMapNode, collapsedIds: Set<string>): number {
   if (collapsedIds.has(node.id) || !node.children?.length) return 1;
   return node.children.reduce((acc, c) => acc + getVisibleLeafCount(c, collapsedIds), 0);
 }
 
-// Helper: Collect all branch IDs with children (for Expand/Collapse all)
 function getAllParentIds(node: MindMapNode): string[] {
   const ids: string[] = [];
   if (node.children?.length) {
     ids.push(node.id);
-    node.children.forEach((c) => {
-      ids.push(...getAllParentIds(c));
-    });
+    node.children.forEach((c) => ids.push(...getAllParentIds(c)));
   }
   return ids;
 }
 
-// Helper: Build graph layout
 function buildBalancedMindMap(
   root: MindMapNode,
   mode: LayoutMode,
@@ -316,7 +301,6 @@ function buildBalancedMindMap(
   const totalBranches = root.children?.length ?? 0;
   const totalConcepts = Math.max(0, countTotalNodes(root) - 1);
 
-  // 1. Add Root Node at (0, 0)
   nodes.push({
     id: root.id,
     type: "mindmap",
@@ -336,11 +320,10 @@ function buildBalancedMindMap(
   const children = root.children || [];
   if (children.length === 0) return { nodes, edges };
 
-  const HORIZONTAL_STEP = 330;
-  const LEAF_HEIGHT = 74;
-  const BRANCH_GAP = 28;
+  const HORIZONTAL_STEP = 320;
+  const LEAF_HEIGHT = 72;
+  const BRANCH_GAP = 26;
 
-  // Recursive placement for descendant sub-trees
   const layoutDescendants = (
     parentNode: MindMapNode,
     direction: "left" | "right",
@@ -350,7 +333,6 @@ function buildBalancedMindMap(
     branchColor: string
   ) => {
     if (collapsedIds.has(parentNode.id) || !parentNode.children?.length) return;
-
     const totalSubLeaves = getVisibleLeafCount(parentNode, collapsedIds);
     let currentY = startY;
     const x = direction === "right" ? depth * HORIZONTAL_STEP : -depth * HORIZONTAL_STEP;
@@ -387,11 +369,7 @@ function buildBalancedMindMap(
         sourceHandle: direction === "right" ? "right" : "left",
         targetHandle: direction === "right" ? "left" : "right",
         type: "bezier",
-        style: {
-          stroke: branchColor,
-          strokeWidth: 1.5,
-          opacity: 0.75,
-        },
+        style: { stroke: branchColor, strokeWidth: 1.5, opacity: 0.75 },
       });
 
       layoutDescendants(child, direction, depth + 1, currentY, childSliceHeight, branchColor);
@@ -399,15 +377,16 @@ function buildBalancedMindMap(
     });
   };
 
-  // Branch layout generator for a given direction
   const layoutSideBranches = (
     branches: MindMapNode[],
     direction: "left" | "right",
     startIndexOffset: number
   ) => {
     const totalSideHeight =
-      branches.reduce((acc, b) => acc + getVisibleLeafCount(b, collapsedIds) * LEAF_HEIGHT + BRANCH_GAP, 0) -
-      BRANCH_GAP;
+      branches.reduce(
+        (acc, b) => acc + getVisibleLeafCount(b, collapsedIds) * LEAF_HEIGHT + BRANCH_GAP,
+        0
+      ) - BRANCH_GAP;
 
     let startY = -totalSideHeight / 2;
     const x = direction === "right" ? HORIZONTAL_STEP : -HORIZONTAL_STEP;
@@ -447,11 +426,7 @@ function buildBalancedMindMap(
         targetHandle: direction === "right" ? "left" : "right",
         type: "bezier",
         animated: true,
-        style: {
-          stroke: color,
-          strokeWidth: 2.2,
-          opacity: 0.85,
-        },
+        style: { stroke: color, strokeWidth: 2.2, opacity: 0.85 },
       });
 
       layoutDescendants(branch, direction, 2, startY, branchHeight, color);
@@ -460,7 +435,6 @@ function buildBalancedMindMap(
   };
 
   if (mode === "bilateral") {
-    // Bilateral Mind Map: partition branches left and right to balance vertical height
     const rightBranches: MindMapNode[] = [];
     const leftBranches: MindMapNode[] = [];
     let rightLeaves = 0;
@@ -480,28 +454,26 @@ function buildBalancedMindMap(
     layoutSideBranches(rightBranches, "right", 0);
     layoutSideBranches(leftBranches, "left", rightBranches.length);
   } else {
-    // Horizontal Tree: all branches flow to the right
     layoutSideBranches(children, "right", 0);
   }
 
   return { nodes, edges };
 }
 
+// ─── Main Component ──────────────────────────────────────────────────────────
+
 export function MindMapViewer({ data }: Props) {
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("bilateral");
   const [searchQuery, setSearchQuery] = useState("");
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
-  const [reactFlowInstance, setReactFlowInstance] = useState<any>(null);
+  const [reactFlowInstance, setReactFlowInstance] = useState<ReactFlowInstance | null>(null);
 
   const toggleCollapse = useCallback((id: string) => {
     setCollapsedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   }, []);
@@ -512,11 +484,8 @@ export function MindMapViewer({ data }: Props) {
     setCollapsedIds(new Set(allIds));
   }, [data]);
 
-  const expandAll = useCallback(() => {
-    setCollapsedIds(new Set());
-  }, []);
+  const expandAll = useCallback(() => setCollapsedIds(new Set()), []);
 
-  // Compute graph based on layout mode, collapsed set, and search query
   const { nodes: graphNodes, edges: graphEdges } = useMemo(() => {
     if (!data?.root) return { nodes: [], edges: [] };
     return buildBalancedMindMap(data.root, layoutMode, collapsedIds, searchQuery, toggleCollapse);
@@ -525,37 +494,27 @@ export function MindMapViewer({ data }: Props) {
   const [nodes, setNodes, onNodesChange] = useNodesState(graphNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(graphEdges);
 
-  // Sync internal React Flow state when layout recomputes
   useEffect(() => {
     setNodes(graphNodes);
     setEdges(graphEdges);
   }, [graphNodes, graphEdges, setNodes, setEdges]);
 
-  // Esc key listener to exit full screen
   useEffect(() => {
     if (!isFullScreen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setIsFullScreen(false);
-      }
+      if (e.key === "Escape") setIsFullScreen(false);
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isFullScreen]);
 
-  // Lock body scroll in full screen
   useEffect(() => {
-    if (isFullScreen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
+    document.body.style.overflow = isFullScreen ? "hidden" : "";
     return () => {
       document.body.style.overflow = "";
     };
   }, [isFullScreen]);
 
-  // Smooth fit view when graph changes or fullscreen toggles
   const handleFitView = useCallback(() => {
     if (reactFlowInstance) {
       reactFlowInstance.fitView({ padding: 0.25, duration: 400 });
@@ -563,9 +522,7 @@ export function MindMapViewer({ data }: Props) {
   }, [reactFlowInstance]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      handleFitView();
-    }, 150);
+    const timer = setTimeout(handleFitView, 200);
     return () => clearTimeout(timer);
   }, [isFullScreen, layoutMode, collapsedIds.size, handleFitView]);
 
@@ -578,10 +535,10 @@ export function MindMapViewer({ data }: Props) {
       className={cn(
         "flex flex-col gap-3 transition-all duration-300",
         isFullScreen &&
-          "fixed inset-0 z-50 bg-background/95 backdrop-blur-md p-4 sm:p-6 overflow-hidden flex flex-col justify-between"
+          "fixed inset-0 z-50 bg-background/95 backdrop-blur-md p-4 sm:p-6 overflow-hidden"
       )}
     >
-      {/* Mind map header & toolbar */}
+      {/* Header & toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-3">
         <div>
           <div className="flex items-center gap-2">
@@ -596,16 +553,15 @@ export function MindMapViewer({ data }: Props) {
           <p className="text-xs text-muted-foreground line-clamp-1">{data.summary}</p>
         </div>
 
-        {/* Toolbar controls */}
         <div className="flex items-center flex-wrap gap-2 shrink-0">
-          {/* Concept Search */}
+          {/* Search */}
           <div className="relative">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
             <Input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search concepts..."
-              className="h-8 pl-8 pr-7 text-xs w-36 sm:w-48 bg-background/80"
+              className="h-8 pl-8 pr-7 text-xs w-36 sm:w-44 bg-background/80"
             />
             {searchQuery && (
               <button
@@ -618,7 +574,7 @@ export function MindMapViewer({ data }: Props) {
           </div>
 
           <TooltipProvider>
-            {/* Layout Mode Toggle */}
+            {/* Layout mode */}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -642,12 +598,10 @@ export function MindMapViewer({ data }: Props) {
                   )}
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>
-                Switch between balanced Bilateral Mind Map and Left-to-Right Tree
-              </TooltipContent>
+              <TooltipContent>Switch layout mode</TooltipContent>
             </Tooltip>
 
-            {/* Expand / Collapse All */}
+            {/* Expand / Collapse all */}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -674,7 +628,7 @@ export function MindMapViewer({ data }: Props) {
               </TooltipContent>
             </Tooltip>
 
-            {/* Reset / Fit View */}
+            {/* Fit view */}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -689,7 +643,7 @@ export function MindMapViewer({ data }: Props) {
               <TooltipContent>Center and Fit View</TooltipContent>
             </Tooltip>
 
-            {/* Full Screen Toggle */}
+            {/* Full screen */}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -712,26 +666,27 @@ export function MindMapViewer({ data }: Props) {
                 </Button>
               </TooltipTrigger>
               <TooltipContent>
-                {isFullScreen ? "Exit full screen (Esc)" : "Expand to immersive full-screen canvas"}
+                {isFullScreen ? "Exit full screen (Esc)" : "Expand to full-screen canvas"}
               </TooltipContent>
             </Tooltip>
           </TooltipProvider>
         </div>
       </div>
 
-      {/* Canvas */}
+      {/* Canvas — explicit height is CRITICAL for ReactFlow to render */}
       <div
         className={cn(
-          "rounded-xl border overflow-hidden relative shadow-inner bg-card/60 transition-all duration-300",
-          isFullScreen ? "flex-1 w-full min-h-0" : "h-[620px]"
+          "rounded-xl border overflow-hidden relative shadow-inner bg-card/60",
+          isFullScreen ? "flex-1 min-h-0" : ""
         )}
+        style={isFullScreen ? undefined : { height: 650 }}
       >
         <ReactFlow
           nodes={nodes}
           edges={edges}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
-          onInit={setReactFlowInstance}
+          onInit={(instance) => setReactFlowInstance(instance)}
           nodeTypes={nodeTypes}
           fitView
           fitViewOptions={{ padding: 0.3 }}
@@ -747,7 +702,7 @@ export function MindMapViewer({ data }: Props) {
         </ReactFlow>
       </div>
 
-      {/* Footer controls hint */}
+      {/* Footer hint */}
       <div className="flex items-center justify-between text-xs text-muted-foreground pt-1">
         <span className="hidden sm:inline">
           Drag to pan · Scroll to zoom · Click topic buttons to collapse/expand

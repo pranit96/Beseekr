@@ -2,6 +2,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Modal for creating a new notebook.
 // Supports file upload (PDF, Word, JSON, TXT), URL scraping, text, and JSON.
+// Redesigned with wider modal, better dropzone, and cleaner tab design.
 // ─────────────────────────────────────────────────────────────────────────────
 import { useState, useRef } from "react";
 import { useForm } from "react-hook-form";
@@ -19,7 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { FileText, Link, Code, UploadCloud, Loader2, FileCheck, X } from "lucide-react";
+import { FileText, Link, Code, UploadCloud, Loader2, FileCheck, X, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { apiClient } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
@@ -48,6 +49,7 @@ interface Props {
 export function CreateNotebookModal({ open, onClose, onCreate }: Props) {
   const [sourceTab, setSourceTab] = useState<"file" | "text" | "url" | "json">("file");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [loading, setLoading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
@@ -63,13 +65,12 @@ export function CreateNotebookModal({ open, onClose, onCreate }: Props) {
     reset();
     setSelectedFile(null);
     setSourceTab("file");
+    setIsDragging(false);
     onClose();
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleFileSelect = (file: File | undefined) => {
     if (!file) return;
-
     if (file.size > 10 * 1024 * 1024) {
       toast({
         title: "File too large",
@@ -78,8 +79,24 @@ export function CreateNotebookModal({ open, onClose, onCreate }: Props) {
       });
       return;
     }
-
     setSelectedFile(file);
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    handleFileSelect(e.target.files?.[0]);
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = () => setIsDragging(false);
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    handleFileSelect(e.dataTransfer.files?.[0]);
   };
 
   const onSubmit = async (values: FormValues) => {
@@ -115,7 +132,8 @@ export function CreateNotebookModal({ open, onClose, onCreate }: Props) {
         }
       }
 
-      const title = values.title?.trim() || (sourceTab === "url" ? "Article Notebook" : "New Notebook");
+      const title =
+        values.title?.trim() || (sourceTab === "url" ? "Article Notebook" : "New Notebook");
       await onCreate({
         title,
         description: values.description,
@@ -137,61 +155,88 @@ export function CreateNotebookModal({ open, onClose, onCreate }: Props) {
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && handleClose()}>
-      <DialogContent className="sm:max-w-[620px]">
+      <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Create New Notebook</DialogTitle>
-          <DialogDescription>
-            Import articles, documents, JSON, or paste text. AI generates flashcards, quizzes, interview questions, and a mind map.
-          </DialogDescription>
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shrink-0">
+              <Sparkles className="h-5 w-5 text-white" />
+            </div>
+            <div>
+              <DialogTitle className="text-lg">Create New Notebook</DialogTitle>
+              <DialogDescription className="text-xs mt-0.5">
+                Import articles, documents, JSON, or paste text. AI generates flashcards, quizzes,
+                interview questions, and a mind map.
+              </DialogDescription>
+            </div>
+          </div>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 pt-1">
-          {/* Title */}
-          <div className="space-y-1.5">
-            <Label htmlFor="title">
-              Notebook Title <span className="text-muted-foreground text-xs">(optional if uploading document)</span>
-            </Label>
-            <Input
-              id="title"
-              placeholder="e.g. System Design Principles or leave blank to use file name"
-              {...register("title")}
-              className={cn(errors.title && "border-red-500")}
-            />
-            {errors.title && <p className="text-xs text-red-500">{errors.title.message}</p>}
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5 pt-1">
+          {/* Title + Description row */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="title" className="text-sm font-medium">
+                Title{" "}
+                <span className="text-muted-foreground font-normal text-xs">(optional)</span>
+              </Label>
+              <Input
+                id="title"
+                placeholder="e.g. System Design Principles"
+                {...register("title")}
+                className={cn(errors.title && "border-red-500")}
+              />
+              {errors.title && <p className="text-xs text-red-500">{errors.title.message}</p>}
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="description" className="text-sm font-medium">
+                Description{" "}
+                <span className="text-muted-foreground font-normal text-xs">(optional)</span>
+              </Label>
+              <Input
+                id="description"
+                placeholder="Brief context or goals"
+                {...register("description")}
+              />
+            </div>
           </div>
 
-          {/* Description */}
-          <div className="space-y-1.5">
-            <Label htmlFor="description">
-              Description <span className="text-muted-foreground text-xs">(optional)</span>
-            </Label>
-            <Input
-              id="description"
-              placeholder="Brief context or goals"
-              {...register("description")}
-            />
-          </div>
-
-          {/* Source tabs */}
-          <div className="space-y-2">
-            <Label>Source Content *</Label>
+          {/* Source content tabs */}
+          <div className="space-y-3">
+            <Label className="text-sm font-medium">Source Content *</Label>
             <Tabs value={sourceTab} onValueChange={(v) => setSourceTab(v as any)}>
-              <TabsList className="w-full grid grid-cols-4">
-                <TabsTrigger value="file" className="gap-1.5 text-xs">
-                  <UploadCloud className="h-3.5 w-3.5" /> Document
+              {/* Tab list */}
+              <TabsList className="w-full grid grid-cols-4 h-9 bg-muted/50 border border-border/40 p-1 rounded-xl">
+                <TabsTrigger
+                  value="file"
+                  className="gap-1.5 text-xs rounded-lg data-[state=active]:bg-background data-[state=active]:shadow-sm"
+                >
+                  <UploadCloud className="h-3.5 w-3.5" />
+                  <span>Document</span>
                 </TabsTrigger>
-                <TabsTrigger value="url" className="gap-1.5 text-xs">
-                  <Link className="h-3.5 w-3.5" /> URL / Article
+                <TabsTrigger
+                  value="url"
+                  className="gap-1.5 text-xs rounded-lg data-[state=active]:bg-background data-[state=active]:shadow-sm"
+                >
+                  <Link className="h-3.5 w-3.5" />
+                  <span>URL</span>
                 </TabsTrigger>
-                <TabsTrigger value="text" className="gap-1.5 text-xs">
-                  <FileText className="h-3.5 w-3.5" /> Paste Text
+                <TabsTrigger
+                  value="text"
+                  className="gap-1.5 text-xs rounded-lg data-[state=active]:bg-background data-[state=active]:shadow-sm"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>Paste Text</span>
                 </TabsTrigger>
-                <TabsTrigger value="json" className="gap-1.5 text-xs">
-                  <Code className="h-3.5 w-3.5" /> JSON Data
+                <TabsTrigger
+                  value="json"
+                  className="gap-1.5 text-xs rounded-lg data-[state=active]:bg-background data-[state=active]:shadow-sm"
+                >
+                  <Code className="h-3.5 w-3.5" />
+                  <span>JSON</span>
                 </TabsTrigger>
               </TabsList>
 
-              {/* Document upload tab */}
+              {/* File upload tab */}
               <TabsContent value="file" className="mt-3">
                 <input
                   type="file"
@@ -200,28 +245,57 @@ export function CreateNotebookModal({ open, onClose, onCreate }: Props) {
                   accept=".pdf,.docx,.doc,.txt,.json,.md"
                   className="hidden"
                 />
-
                 {!selectedFile ? (
                   <div
                     onClick={() => fileInputRef.current?.click()}
-                    className="border-2 border-dashed rounded-xl p-8 text-center cursor-pointer hover:border-indigo-500 hover:bg-muted/40 transition-colors"
+                    onDragOver={handleDragOver}
+                    onDragLeave={handleDragLeave}
+                    onDrop={handleDrop}
+                    className={cn(
+                      "border-2 border-dashed rounded-xl p-10 text-center cursor-pointer transition-all duration-200",
+                      isDragging
+                        ? "border-indigo-500 bg-indigo-500/5 scale-[1.01]"
+                        : "border-border hover:border-indigo-400 hover:bg-muted/30"
+                    )}
                   >
-                    <UploadCloud className="h-10 w-10 text-muted-foreground mx-auto mb-2" />
-                    <p className="text-sm font-medium">Click to select PDF or Word document</p>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Supports PDF, DOCX, TXT, JSON (max 10MB — optimized for Render free tier)
-                    </p>
+                    <div className="flex flex-col items-center gap-3">
+                      <div
+                        className={cn(
+                          "w-14 h-14 rounded-2xl flex items-center justify-center transition-colors",
+                          isDragging
+                            ? "bg-indigo-100 dark:bg-indigo-900/40"
+                            : "bg-muted"
+                        )}
+                      >
+                        <UploadCloud
+                          className={cn(
+                            "h-7 w-7 transition-colors",
+                            isDragging ? "text-indigo-500" : "text-muted-foreground"
+                          )}
+                        />
+                      </div>
+                      <div>
+                        <p className="font-semibold text-sm">
+                          {isDragging ? "Drop it here!" : "Drag & drop or click to upload"}
+                        </p>
+                        <p className="text-xs text-muted-foreground mt-1">
+                          PDF, DOCX, TXT, JSON, MD · Max 10 MB
+                        </p>
+                      </div>
+                    </div>
                   </div>
                 ) : (
-                  <div className="border rounded-xl p-4 flex items-center justify-between bg-muted/30">
+                  <div className="border border-border/40 rounded-xl p-4 flex items-center justify-between bg-muted/20">
                     <div className="flex items-center gap-3">
-                      <div className="h-10 w-10 rounded-lg bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 flex items-center justify-center">
+                      <div className="h-11 w-11 rounded-xl bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 flex items-center justify-center">
                         <FileCheck className="h-5 w-5" />
                       </div>
                       <div>
-                        <p className="text-sm font-medium truncate max-w-[320px]">{selectedFile.name}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {(selectedFile.size / 1024 / 1024).toFixed(2)} MB • Ready to extract
+                        <p className="text-sm font-semibold truncate max-w-[300px]">
+                          {selectedFile.name}
+                        </p>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          {(selectedFile.size / 1024 / 1024).toFixed(2)} MB · Ready to extract
                         </p>
                       </div>
                     </div>
@@ -230,7 +304,7 @@ export function CreateNotebookModal({ open, onClose, onCreate }: Props) {
                       variant="ghost"
                       size="sm"
                       onClick={() => setSelectedFile(null)}
-                      className="h-8 w-8 p-0"
+                      className="h-8 w-8 p-0 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
                     >
                       <X className="h-4 w-4" />
                     </Button>
@@ -238,7 +312,7 @@ export function CreateNotebookModal({ open, onClose, onCreate }: Props) {
                 )}
               </TabsContent>
 
-              {/* URL scrape tab */}
+              {/* URL tab */}
               <TabsContent value="url" className="mt-3 space-y-2">
                 <Input
                   type="url"
@@ -246,7 +320,9 @@ export function CreateNotebookModal({ open, onClose, onCreate }: Props) {
                   {...register("source_url")}
                   className={cn(errors.source_url && "border-red-500")}
                 />
-                {errors.source_url && <p className="text-xs text-red-500">{errors.source_url.message}</p>}
+                {errors.source_url && (
+                  <p className="text-xs text-red-500">{errors.source_url.message}</p>
+                )}
                 <p className="text-xs text-muted-foreground">
                   ✨ The backend automatically fetches and extracts the clean article content from this URL.
                 </p>
@@ -256,30 +332,38 @@ export function CreateNotebookModal({ open, onClose, onCreate }: Props) {
               <TabsContent value="text" className="mt-3">
                 <Textarea
                   placeholder="Paste your notes, article, documentation, or lecture material here..."
-                  className="min-h-[160px] resize-y text-sm"
+                  className="min-h-[180px] resize-y text-sm"
                   {...register("source_text")}
                 />
-                <p className="text-xs text-muted-foreground mt-1">Minimum 100 characters for high-quality AI analysis</p>
+                <p className="text-xs text-muted-foreground mt-1.5">
+                  Minimum 100 characters for high-quality AI analysis
+                </p>
               </TabsContent>
 
               {/* JSON tab */}
               <TabsContent value="json" className="mt-3">
                 <Textarea
-                  placeholder='Paste JSON data here. Example: [{"key": "value"}]'
-                  className="min-h-[160px] resize-y font-mono text-xs"
+                  placeholder={'Paste JSON data here. Example: [{"key": "value"}]'}
+                  className="min-h-[180px] resize-y font-mono text-xs"
                   {...register("source_text")}
                 />
-                <p className="text-xs text-muted-foreground mt-1">Structured JSON data will be parsed and synthesized</p>
+                <p className="text-xs text-muted-foreground mt-1.5">
+                  Structured JSON data will be parsed and synthesized
+                </p>
               </TabsContent>
             </Tabs>
           </div>
 
           {/* Actions */}
-          <div className="flex justify-end gap-2 pt-2 border-t">
+          <div className="flex justify-end gap-2 pt-2 border-t border-border/40">
             <Button type="button" variant="outline" onClick={handleClose} disabled={loading}>
               Cancel
             </Button>
-            <Button type="submit" disabled={loading} className="gap-2">
+            <Button
+              type="submit"
+              disabled={loading}
+              className="gap-2 bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-600 hover:to-violet-700 text-white border-0"
+            >
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
               {sourceTab === "file" ? "Upload & Process" : "Create Notebook"}
             </Button>
