@@ -217,13 +217,8 @@ const AgentLoadingCard = ({
 const MemoizedMessageList = React.memo(MessageList);
 const MemoizedWelcomeScreen = React.memo(WelcomeScreen);
 
-const SUPPORTS_FIELD_SIZING =
-  typeof CSS !== "undefined" &&
-  typeof CSS.supports === "function" &&
-  CSS.supports("field-sizing", "content");
-
 const COMPACT_TEXTAREA_MIN_HEIGHT = 44;
-const COMPACT_TEXTAREA_MAX_HEIGHT = 200;
+const COMPACT_TEXTAREA_MAX_HEIGHT = 240;
 
 interface CompactInputAttachedFile {
   id: string;
@@ -279,26 +274,25 @@ const CompactChatInput = React.memo(
       const inputRef = useRef("");
       inputRef.current = input;
 
-      const resizeTextareaFallback = useCallback(() => {
-        if (SUPPORTS_FIELD_SIZING) return;
+      const resizeTextarea = useCallback(() => {
         const el = textareaRef.current;
         if (!el) return;
         el.style.height = "auto";
+        const scrollH = el.scrollHeight;
         const nextHeight = Math.min(
-          Math.max(el.scrollHeight, COMPACT_TEXTAREA_MIN_HEIGHT),
+          Math.max(scrollH, COMPACT_TEXTAREA_MIN_HEIGHT),
           COMPACT_TEXTAREA_MAX_HEIGHT,
         );
         el.style.height = `${nextHeight}px`;
         el.style.overflowY =
-          el.scrollHeight > COMPACT_TEXTAREA_MAX_HEIGHT ? "auto" : "hidden";
+          scrollH > COMPACT_TEXTAREA_MAX_HEIGHT ? "auto" : "hidden";
       }, []);
 
       useLayoutEffect(() => {
-        resizeTextareaFallback();
-      }, [input, resizeTextareaFallback]);
+        resizeTextarea();
+      }, [input, resizeTextarea]);
 
       useEffect(() => {
-        if (SUPPORTS_FIELD_SIZING) return;
         const el = textareaRef.current;
         if (!el || typeof ResizeObserver === "undefined") return;
         let lastWidth = el.clientWidth;
@@ -306,12 +300,12 @@ const CompactChatInput = React.memo(
           const width = entries[0]?.contentRect.width ?? el.clientWidth;
           if (Math.abs(width - lastWidth) > 1) {
             lastWidth = width;
-            resizeTextareaFallback();
+            resizeTextarea();
           }
         });
         observer.observe(el);
         return () => observer.disconnect();
-      }, [resizeTextareaFallback]);
+      }, [resizeTextarea]);
 
       useImperativeHandle(
         ref,
@@ -355,16 +349,12 @@ const CompactChatInput = React.memo(
               ref={textareaRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              onInput={resizeTextarea}
               onKeyDown={handleKeyDown}
               placeholder={
                 isExecuting ? "Agents are working…" : "Message your agents…"
               }
-              className="flex-1 min-w-0 w-full resize-none border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 min-h-[44px] max-h-[200px] h-auto overflow-y-auto text-sm leading-5 placeholder:text-muted-foreground/40 py-3"
-              style={
-                SUPPORTS_FIELD_SIZING
-                  ? ({ fieldSizing: "content" } as React.CSSProperties)
-                  : undefined
-              }
+              className="block flex-1 min-w-0 w-full resize-none border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 min-h-[44px] max-h-[240px] overflow-y-hidden text-sm leading-5 placeholder:text-muted-foreground/40 py-3"
               disabled={isInputDisabled}
               rows={1}
               aria-label="Message input"
