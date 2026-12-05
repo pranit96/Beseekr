@@ -167,6 +167,7 @@ const Chat = () => {
   );
   const isNewMode = getIsNewMode();
   const [isChatActive, setIsChatActive] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const { agents, loading: loadingAgents, reload } = useAgents();
   const { user, refreshAuth } = useAuth();
@@ -323,6 +324,7 @@ const Chat = () => {
   const handleSelectConversation = useCallback(
     (conversationId: string) => {
       setCurrentConversationId(conversationId);
+      if (isNewMode) setHistoryOpen(false);
       if (user?.id) {
         sessionStorage.setItem(
           `lastActiveConversation_${user.id}`,
@@ -332,12 +334,13 @@ const Chat = () => {
         guestSessionService.setActiveConversationId(conversationId);
       }
     },
-    [user?.id],
+    [user?.id, isNewMode],
   );
 
   const handleSelectWorkflow = useCallback((id: string) => {
     setViewingWorkflowId(id);
     setSidebarOpen(false); // close sidebar so the overlay has full focus
+    setHistoryOpen(false);
   }, []);
 
   const handleNewSession = useCallback(async () => {
@@ -707,6 +710,59 @@ const Chat = () => {
     }
   }, [hasQueryError, conversations.length, queryError, toast]);
 
+  const newModeHistoryButton = useMemo(() => {
+    if (!isNewMode) return undefined;
+    return (
+      <Sheet open={historyOpen} onOpenChange={setHistoryOpen}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <SheetTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 w-7 p-0 rounded-full bg-white/[0.05] border border-white/[0.1] text-foreground hover:bg-white/[0.1] hover:text-primary transition-colors shrink-0"
+                title={t("chat.history")}
+              >
+                <History className="w-3.5 h-3.5" />
+              </Button>
+            </SheetTrigger>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" className="text-xs font-medium">
+            {t("chat.history")}
+          </TooltipContent>
+        </Tooltip>
+        <SheetContent
+          side="left"
+          className="w-80 p-0 border-r border-border bg-background/95 backdrop-blur-md shadow-xl"
+        >
+          <ConversationHistory
+            conversations={conversations}
+            onSelectConversation={handleSelectConversation}
+            onNewSession={() => {
+              setHistoryOpen(false);
+              handleNewSession();
+            }}
+            onConversationDeleted={handleConversationDeleted}
+            onConversationArchived={handleConversationArchived}
+            currentConversationId={currentConversationId}
+            onSelectWorkflow={handleSelectWorkflow}
+          />
+        </SheetContent>
+      </Sheet>
+    );
+  }, [
+    isNewMode,
+    historyOpen,
+    t,
+    conversations,
+    handleSelectConversation,
+    handleNewSession,
+    handleConversationDeleted,
+    handleConversationArchived,
+    currentConversationId,
+    handleSelectWorkflow,
+  ]);
+
   if (isLoading && !hasQueryError && conversations.length === 0) {
     return <ChatSkeleton isNewMode={isNewMode} />;
   }
@@ -774,34 +830,46 @@ const Chat = () => {
         <GlobalHeader />
 
         <div
-          className={`flex-1 flex flex-col mx-auto w-full overflow-hidden relative custom-scrollbar transition-all duration-500 ease-out ${isChatActive ? "max-w-full px-0 pt-0 pb-0" : "max-w-6xl px-4 sm:px-6 lg:px-8 pt-8 pb-10 overflow-y-auto"}`}
+          className={`flex-1 flex flex-col mx-auto w-full relative ${
+            isChatActive
+              ? "max-w-full px-0 pt-0 pb-0 overflow-hidden"
+              : "max-w-6xl px-4 sm:px-6 lg:px-8 pt-8 pb-10 overflow-y-auto custom-scrollbar"
+          }`}
         >
-          {/* Hero Header Outside Box - Autohides when active */}
-          <div
-            className={`text-left shrink-0 transition-all duration-500 ease-out ${isChatActive ? "max-h-0 opacity-0 overflow-hidden mb-0 -translate-y-4 scale-95 pointer-events-none" : "max-h-[300px] opacity-100 mb-8 md:mb-10 translate-y-0 scale-100"}`}
-          >
-            <div className="flex items-center gap-2 mb-3 sm:mb-4">
-              <span className="text-[10px] sm:text-[11px] font-bold tracking-[0.2em] text-muted-foreground/60 uppercase flex items-center">
-                {t("chat.aiChat")}{" "}
-                <span className="mx-2 opacity-50 text-[8px]">•</span>{" "}
-                {t("chat.orchestrator")}
-              </span>
+          {/* Hero Header Outside Box - Hidden cleanly when chat is active to prevent layout reflow/shake */}
+          {!isChatActive && (
+            <div className="text-left shrink-0 mb-8 md:mb-10">
+              <div className="flex items-center gap-2 mb-3 sm:mb-4">
+                <span className="text-[10px] sm:text-[11px] font-bold tracking-[0.2em] text-muted-foreground/60 uppercase flex items-center">
+                  {t("chat.aiChat")}{" "}
+                  <span className="mx-2 opacity-50 text-[8px]">•</span>{" "}
+                  {t("chat.orchestrator")}
+                </span>
+              </div>
+              <h1 className="text-3xl sm:text-5xl md:text-6xl font-bold tracking-tight leading-[1.1] flex flex-col gap-1">
+                <span className="text-foreground">{t("chat.heroTitle")}</span>
+                <span className="text-muted-foreground/40">
+                  {t("chat.heroSubtitle")}
+                </span>
+              </h1>
             </div>
-            <h1 className="text-3xl sm:text-5xl md:text-6xl font-bold tracking-tight leading-[1.1] flex flex-col gap-1">
-              <span className="text-foreground">{t("chat.heroTitle")}</span>
-              <span className="text-muted-foreground/40">
-                {t("chat.heroSubtitle")}
-              </span>
-            </h1>
-          </div>
+          )}
 
           {/* Main Container Framed Box - Containing the ChatInterface */}
           <div
-            className={`flex-1 flex flex-col transition-all duration-500 ease-out ${isChatActive ? "border-0 rounded-none bg-background h-full shadow-none" : "border border-border/30 rounded-2xl bg-card/5 shadow-2xl min-h-[500px]"} backdrop-blur-xl overflow-hidden relative group`}
+            className={`flex-1 flex flex-col overflow-hidden relative ${
+              isChatActive
+                ? "border-0 rounded-none bg-background h-full shadow-none"
+                : "border border-border/30 rounded-2xl bg-card/5 shadow-2xl min-h-[500px] backdrop-blur-md"
+            }`}
           >
             {/* Inner Box Sidebar Drawer Trigger */}
             {/* Chat Interface filling inner box */}
-            <div className="flex-1 h-full overflow-hidden relative bg-background/30">
+            <div
+              className={`flex-1 h-full overflow-hidden relative ${
+                isChatActive ? "bg-background" : "bg-background/30"
+              }`}
+            >
               <ChatInterface
                 key={key}
                 agents={agents}
@@ -812,44 +880,7 @@ const Chat = () => {
                 onConversationCreated={handleConversationCreated}
                 isCompactMode={true}
                 onChatStartedChange={setIsChatActive}
-                renderHistoryButton={
-                  <Sheet>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <SheetTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 w-7 p-0 rounded-full bg-white/[0.05] border border-white/[0.1] text-foreground hover:bg-white/[0.1] hover:text-primary transition-all shrink-0"
-                            title={t("chat.history")}
-                          >
-                            <History className="w-3.5 h-3.5" />
-                          </Button>
-                        </SheetTrigger>
-                      </TooltipTrigger>
-                      <TooltipContent
-                        side="bottom"
-                        className="text-xs font-medium"
-                      >
-                        {t("chat.history")}
-                      </TooltipContent>
-                    </Tooltip>
-                    <SheetContent
-                      side="left"
-                      className="w-80 p-0 border-r border-border bg-background/95 backdrop-blur-md shadow-xl"
-                    >
-                      <ConversationHistory
-                        conversations={conversations}
-                        onSelectConversation={handleSelectConversation}
-                        onNewSession={handleNewSession}
-                        onConversationDeleted={handleConversationDeleted}
-                        onConversationArchived={handleConversationArchived}
-                        currentConversationId={currentConversationId}
-                        onSelectWorkflow={handleSelectWorkflow}
-                      />
-                    </SheetContent>
-                  </Sheet>
-                }
+                renderHistoryButton={newModeHistoryButton}
               />
             </div>
           </div>

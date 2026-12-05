@@ -1,5 +1,14 @@
 // src/components/ChatInterface.tsx
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useCallback,
+  useMemo,
+  forwardRef,
+  useImperativeHandle,
+} from "react";
 import {
   Send,
   Workflow,
@@ -11,7 +20,7 @@ import {
   Download,
   ChevronRight,
   ChevronLeft,
-  ChevronDown,
+  ArrowDown,
   Plus,
 } from "lucide-react";
 import { ChatFileUpload } from "@/components/ChatFileUpload";
@@ -205,6 +214,549 @@ const AgentLoadingCard = ({
   );
 };
 
+const MemoizedMessageList = React.memo(MessageList);
+const MemoizedWelcomeScreen = React.memo(WelcomeScreen);
+
+const SUPPORTS_FIELD_SIZING =
+  typeof CSS !== "undefined" &&
+  typeof CSS.supports === "function" &&
+  CSS.supports("field-sizing", "content");
+
+const COMPACT_TEXTAREA_MIN_HEIGHT = 44;
+const COMPACT_TEXTAREA_MAX_HEIGHT = 200;
+
+interface CompactInputAttachedFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  size_readable: string;
+  storage_path: string;
+  url: string | null;
+}
+
+interface CompactChatInputHandle {
+  setValue: (value: string) => void;
+  clear: () => void;
+  focus: (options?: FocusOptions) => void;
+  getValue: () => string;
+}
+
+interface CompactChatInputProps {
+  attachedFiles: CompactInputAttachedFile[];
+  onFilesUploaded: (files: CompactInputAttachedFile[]) => void;
+  onRemoveFile: (id: string) => void;
+  isInputDisabled: boolean;
+  sendDisabled: boolean;
+  isCancelling: boolean;
+  isExecuting: boolean;
+  preparingMessage: boolean;
+  onSubmit: (messageText: string) => void;
+  onCancel: () => void;
+  statusLineNode: React.ReactNode;
+}
+
+const CompactChatInput = React.memo(
+  forwardRef<CompactChatInputHandle, CompactChatInputProps>(
+    (
+      {
+        attachedFiles,
+        onFilesUploaded,
+        onRemoveFile,
+        isInputDisabled,
+        sendDisabled,
+        isCancelling,
+        isExecuting,
+        preparingMessage,
+        onSubmit,
+        onCancel,
+        statusLineNode,
+      },
+      ref,
+    ) => {
+      const [input, setInput] = useState("");
+      const textareaRef = useRef<HTMLTextAreaElement>(null);
+      const inputRef = useRef("");
+      inputRef.current = input;
+
+      const resizeTextareaFallback = useCallback(() => {
+        if (SUPPORTS_FIELD_SIZING) return;
+        const el = textareaRef.current;
+        if (!el) return;
+        el.style.height = "auto";
+        const nextHeight = Math.min(
+          Math.max(el.scrollHeight, COMPACT_TEXTAREA_MIN_HEIGHT),
+          COMPACT_TEXTAREA_MAX_HEIGHT,
+        );
+        el.style.height = `${nextHeight}px`;
+        el.style.overflowY =
+          el.scrollHeight > COMPACT_TEXTAREA_MAX_HEIGHT ? "auto" : "hidden";
+      }, []);
+
+      useLayoutEffect(() => {
+        resizeTextareaFallback();
+      }, [input, resizeTextareaFallback]);
+
+      useEffect(() => {
+        if (SUPPORTS_FIELD_SIZING) return;
+        const el = textareaRef.current;
+        if (!el || typeof ResizeObserver === "undefined") return;
+        let lastWidth = el.clientWidth;
+        const observer = new ResizeObserver((entries) => {
+          const width = entries[0]?.contentRect.width ?? el.clientWidth;
+          if (Math.abs(width - lastWidth) > 1) {
+            lastWidth = width;
+            resizeTextareaFallback();
+          }
+        });
+        observer.observe(el);
+        return () => observer.disconnect();
+      }, [resizeTextareaFallback]);
+
+      useImperativeHandle(
+        ref,
+        () => ({
+          setValue: (value: string) => {
+            inputRef.current = value;
+            setInput(value);
+          },
+          clear: () => {
+            inputRef.current = "";
+            setInput("");
+          },
+          focus: (options?: FocusOptions) => {
+            textareaRef.current?.focus(options);
+          },
+          getValue: () => inputRef.current,
+        }),
+        [],
+      );
+
+      const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) {
+            return;
+          }
+          e.preventDefault();
+          onSubmit(inputRef.current);
+        }
+      };
+
+      return (
+        <div className="input-area-root">
+          <div className="input-row">
+            <ChatFileUpload
+              onFilesUploaded={onFilesUploaded}
+              attachedFiles={attachedFiles}
+              onRemoveFile={onRemoveFile}
+              disabled={isInputDisabled}
+            />
+            <Textarea
+              ref={textareaRef}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                isExecuting ? "Agents are working…" : "Message your agents…"
+              }
+              className="flex-1 min-w-0 w-full resize-none border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 min-h-[44px] max-h-[200px] h-auto overflow-y-auto text-sm leading-5 placeholder:text-muted-foreground/40 py-3"
+              style={
+                SUPPORTS_FIELD_SIZING
+                  ? ({ fieldSizing: "content" } as React.CSSProperties)
+                  : undefined
+              }
+              disabled={isInputDisabled}
+              rows={1}
+              aria-label="Message input"
+            />
+            <div className="flex-shrink-0">
+              {isCancelling ? (
+                <button
+                  className="send-btn send-btn-cancel"
+                  disabled
+                  aria-label="Cancelling"
+                >
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                </button>
+              ) : isExecuting ? (
+                <button
+                  onClick={onCancel}
+                  className="send-btn send-btn-cancel"
+                  aria-label="Stop"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  onClick={() => onSubmit(inputRef.current)}
+                  disabled={
+                    (!input.trim() && attachedFiles.length === 0) ||
+                    sendDisabled
+                  }
+                  className="send-btn"
+                  aria-label="Send"
+                >
+                  {preparingMessage ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="h-4 w-4" />
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+          {statusLineNode}
+        </div>
+      );
+    },
+  ),
+);
+CompactChatInput.displayName = "CompactChatInput";
+
+const CyclingAgentPill = React.memo(
+  ({
+    availableAgents,
+    onSelect,
+  }: {
+    availableAgents: Agent[];
+    onSelect: (agent: Agent) => void;
+  }) => {
+    const [cyclingAgentIndex, setCyclingAgentIndex] = useState(0);
+    const [isPaused, setIsPaused] = useState(false);
+
+    useEffect(() => {
+      if (isPaused || availableAgents.length <= 1) return;
+      const cycleTimer = setInterval(() => {
+        setCyclingAgentIndex((prev) => prev + 1);
+      }, 4000);
+      return () => clearInterval(cycleTimer);
+    }, [isPaused, availableAgents.length]);
+
+    if (availableAgents.length === 0) return null;
+
+    const cyclingAgent =
+      availableAgents[cyclingAgentIndex % availableAgents.length];
+
+    return (
+      <Tooltip key={`cycle-${cyclingAgent.id}`}>
+        <TooltipTrigger asChild>
+          <button
+            onClick={() => onSelect(cyclingAgent)}
+            onMouseEnter={() => setIsPaused(true)}
+            onMouseLeave={() => setIsPaused(false)}
+            onFocus={() => setIsPaused(true)}
+            onBlur={() => setIsPaused(false)}
+            className="flex-shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-full border border-transparent bg-transparent opacity-60 hover:opacity-100 hover:bg-muted/30 text-muted-foreground transition-colors duration-200 text-[11px] font-medium"
+          >
+            <span
+              className="w-1.5 h-1.5 rounded-full"
+              style={{
+                backgroundColor: cyclingAgent.color || "#d1d5db",
+              }}
+            />
+            <span className="text-muted-foreground/80 hover:text-foreground font-medium">
+              {cyclingAgent.name}
+            </span>
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom" className="text-xs font-medium max-w-xs">
+          {cyclingAgent.description
+            ? `${cyclingAgent.name} — ${cyclingAgent.description}`
+            : cyclingAgent.name}
+        </TooltipContent>
+      </Tooltip>
+    );
+  },
+);
+CyclingAgentPill.displayName = "CyclingAgentPill";
+
+interface CompactHeaderProps {
+  onNewSession?: () => void;
+  renderHistoryButton?: React.ReactNode;
+  onOpenWorkflow: () => void;
+  agents: Agent[];
+  selectedAgents: Agent[];
+  onAgentsChange: React.Dispatch<React.SetStateAction<Agent[]>>;
+  executionMode: ExecutionMode;
+  onExecutionModeChange: (mode: ExecutionMode) => void;
+  saveToConversation: boolean;
+  onTogglePrivateChat: () => void;
+  connectionStatus: "connected" | "disconnected" | "connecting";
+  isExecuting: boolean;
+}
+
+const CompactHeader = React.memo(
+  ({
+    onNewSession,
+    renderHistoryButton,
+    onOpenWorkflow,
+    agents,
+    selectedAgents,
+    onAgentsChange,
+    executionMode,
+    onExecutionModeChange,
+    saveToConversation,
+    onTogglePrivateChat,
+    connectionStatus,
+    isExecuting,
+  }: CompactHeaderProps) => {
+    const [agentsToolbarExpanded, setAgentsToolbarExpanded] = useState(false);
+
+    const availableAgents = useMemo(() => {
+      const selectedIds = new Set(selectedAgents.map((sa) => sa.id));
+      return agents.filter((a) => !selectedIds.has(a.id));
+    }, [agents, selectedAgents]);
+
+    const handleAddAgent = useCallback(
+      (agent: Agent) => {
+        onAgentsChange((prev) =>
+          prev.some((a) => a.id === agent.id) ? prev : [...prev, agent],
+        );
+      },
+      [onAgentsChange],
+    );
+
+    const handleRemoveAgent = useCallback(
+      (agentId: string) => {
+        onAgentsChange((prev) => prev.filter((a) => a.id !== agentId));
+      },
+      [onAgentsChange],
+    );
+
+    return (
+      <div className="flex items-center justify-between px-5 py-3 border-b border-border/30 bg-muted/5 shrink-0 relative">
+        {/* Dynamic Real Agents Mapping */}
+        <div className="flex items-center gap-2.5 overflow-x-auto hide-scrollbar scroll-smooth flex-1 min-w-0 pr-4">
+          {/* New Chat Action Button */}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 w-7 p-0 rounded-full bg-white/[0.05] border border-white/[0.1] text-foreground hover:bg-white/[0.1] hover:text-primary transition-colors shrink-0"
+                aria-label="Start new chat"
+                onClick={onNewSession}
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" className="text-xs font-medium">
+              New Chat
+            </TooltipContent>
+          </Tooltip>
+
+          {/* Render Injected History Sidebar Button */}
+          {renderHistoryButton}
+
+          {/* Workflow Action Button */}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 w-7 p-0 rounded-full bg-white/[0.05] border border-white/[0.1] text-foreground hover:bg-white/[0.1] hover:text-primary transition-colors shrink-0"
+                aria-label="Open autonomous workflow"
+                onClick={onOpenWorkflow}
+              >
+                <Workflow className="w-3.5 h-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" className="text-xs font-medium">
+              Workflows
+            </TooltipContent>
+          </Tooltip>
+
+          {/* Micro Selector for adding & exploring deeper choice queue */}
+          <AgentSelector
+            agents={agents}
+            selectedAgents={selectedAgents}
+            onAgentsChange={onAgentsChange}
+            compactMode={true}
+          />
+
+          <div className="h-4 w-px bg-border/40 mx-0.5 shrink-0" />
+
+          {/* 1. Always show Selected Agents first (in selection order) */}
+          {selectedAgents.map((agent, selectionIndex) => (
+            <Tooltip key={agent.id}>
+              <TooltipTrigger asChild>
+                <button
+                  onClick={() => handleRemoveAgent(agent.id)}
+                  className="flex-shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-full border transition-colors text-[11px] font-bold bg-primary/10 border-primary/30 text-foreground shadow-sm"
+                >
+                  <span className="w-3.5 h-3.5 flex items-center justify-center bg-primary text-primary-foreground text-[9px] font-black rounded-full">
+                    {selectionIndex + 1}
+                  </span>
+                  <span
+                    className="w-1.5 h-1.5 rounded-full"
+                    style={{ backgroundColor: agent.color || "#d1d5db" }}
+                  />
+                  {agent.name}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" className="text-xs font-medium">
+                Remove {agent.name}
+              </TooltipContent>
+            </Tooltip>
+          ))}
+
+          {/* Integrated Chevron & Dynamic Expansion Flow */}
+          <div className="flex items-center gap-2">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  onClick={() => setAgentsToolbarExpanded((prev) => !prev)}
+                  className={cn(
+                    "h-6 w-6 flex items-center justify-center rounded-full transition-colors duration-200",
+                    "hover:bg-primary/20 border border-border/50 text-muted-foreground hover:text-primary shadow-sm",
+                    agentsToolbarExpanded
+                      ? "bg-primary/10 text-primary border-primary/30"
+                      : "bg-muted/20",
+                  )}
+                  aria-label={
+                    agentsToolbarExpanded
+                      ? "Collapse available agents"
+                      : "Expand available agents"
+                  }
+                >
+                  {agentsToolbarExpanded ? (
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" className="text-xs font-medium">
+                {agentsToolbarExpanded ? "Collapse agents" : "Expand agents"}
+              </TooltipContent>
+            </Tooltip>
+
+            {availableAgents.length > 0 &&
+              (agentsToolbarExpanded ? (
+                <div className="flex items-center gap-2">
+                  {availableAgents.map((agent) => (
+                    <Tooltip key={agent.id}>
+                      <TooltipTrigger asChild>
+                        <button
+                          onClick={() => handleAddAgent(agent)}
+                          className="flex-shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-full border border-transparent bg-transparent opacity-60 hover:opacity-100 hover:bg-muted/30 text-muted-foreground transition-colors text-[11px] font-medium"
+                        >
+                          <span
+                            className="w-1.5 h-1.5 rounded-full"
+                            style={{
+                              backgroundColor: agent.color || "#d1d5db",
+                            }}
+                          />
+                          {agent.name}
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent
+                        side="bottom"
+                        className="text-xs font-medium max-w-xs"
+                      >
+                        {agent.description
+                          ? `${agent.name} — ${agent.description}`
+                          : agent.name}
+                      </TooltipContent>
+                    </Tooltip>
+                  ))}
+                </div>
+              ) : (
+                <CyclingAgentPill
+                  availableAgents={availableAgents}
+                  onSelect={handleAddAgent}
+                />
+              ))}
+          </div>
+        </div>
+
+        {/* Functional Tooling */}
+        <div className="flex items-center gap-3 ml-auto flex-shrink-0">
+          <div className="flex items-center gap-2 border-r border-border/40 pr-3 mr-1.5">
+            {/* Mini Execution Mode Toggle */}
+            <div className="hidden sm:flex bg-muted/50 p-0.5 rounded-md border border-border/30">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    onClick={() => onExecutionModeChange("sequential")}
+                    className={`px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded transition-colors ${executionMode === "sequential" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground/60 hover:text-foreground"}`}
+                  >
+                    Seq
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" className="text-xs font-medium">
+                  Sequential Mode
+                </TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    onClick={() => onExecutionModeChange("parallel")}
+                    className={`px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded transition-colors ${executionMode === "parallel" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground/60 hover:text-foreground"}`}
+                  >
+                    Par
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" className="text-xs font-medium">
+                  Parallel Mode
+                </TooltipContent>
+              </Tooltip>
+            </div>
+
+            {/* Private Mode */}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  onClick={onTogglePrivateChat}
+                  className={`h-6 w-6 flex items-center justify-center rounded border transition-colors ${!saveToConversation ? "bg-amber-500/10 border-amber-500/30 text-amber-500" : "bg-transparent border-border/30 text-muted-foreground hover:text-foreground"}`}
+                >
+                  {saveToConversation ? (
+                    <LockOpen className="w-3 h-3" />
+                  ) : (
+                    <Lock className="w-3 h-3" />
+                  )}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" className="text-xs font-medium">
+                {saveToConversation
+                  ? "Save to History (Click for Private)"
+                  : "Private Mode (Not Saved)"}
+              </TooltipContent>
+            </Tooltip>
+          </div>
+
+          {/* Dynamic Socket Streaming Status */}
+          <div
+            className={`flex items-center gap-1.5 text-[10px] tracking-wider uppercase font-bold select-none transition-colors ${
+              connectionStatus === "connected"
+                ? "text-primary/80"
+                : connectionStatus === "connecting"
+                  ? "text-amber-500/80"
+                  : "text-destructive/80"
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                connectionStatus === "connected"
+                  ? "bg-primary"
+                  : connectionStatus === "connecting"
+                    ? "bg-amber-500"
+                    : "bg-destructive"
+              } ${isExecuting || connectionStatus === "connecting" ? "animate-pulse" : ""}`}
+            />
+            {connectionStatus === "connected"
+              ? isExecuting
+                ? "STREAMING"
+                : "READY"
+              : connectionStatus.toUpperCase()}
+          </div>
+        </div>
+      </div>
+    );
+  },
+);
+CompactHeader.displayName = "CompactHeader";
+
 export const ChatInterface: React.FC<{
   agents: Agent[];
   initialAgentId?: string | null;
@@ -233,17 +785,6 @@ export const ChatInterface: React.FC<{
   const [workflowDialogOpen, setWorkflowDialogOpen] = useState(false);
   const [saveToConversation, setSaveToConversation] = useState(true);
   const [isLoadingLocal, setIsLoadingLocal] = useState(false);
-  const [agentsToolbarExpanded, setAgentsToolbarExpanded] = useState(false);
-  const [cyclingAgentIndex, setCyclingAgentIndex] = useState(0);
-
-  useEffect(() => {
-    // Rotate recommended agent every 4 seconds when not fully expanded
-    if (agentsToolbarExpanded) return;
-    const cycleTimer = setInterval(() => {
-      setCyclingAgentIndex((prev) => prev + 1);
-    }, 4000);
-    return () => clearInterval(cycleTimer);
-  }, [agentsToolbarExpanded]);
   const [isExecuting, setIsExecuting] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<
@@ -279,12 +820,30 @@ export const ChatInterface: React.FC<{
 
   const cancelRef = useRef<null | (() => void)>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const compactInputRef = useRef<CompactChatInputHandle>(null);
   const retryMessageRef = useRef<string>("");
   const isCreatingConversationRef = useRef(false);
   const rateLimitTimerRef = useRef<number | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const scrolledConversationRef = useRef<string | null>(null);
+  const userScrolledUpRef = useRef(false);
+  const isProgrammaticScrollRef = useRef(false);
+  const scrollRafRef = useRef<number | null>(null);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const tokenBufferRef = useRef<{
+    content: string;
+    status: "executing" | "synthesizing" | null;
+    rafId: number | null;
+    lastFlush: number;
+    agentMessageId: string | null;
+  }>({
+    content: "",
+    status: null,
+    rafId: null,
+    lastFlush: 0,
+    agentMessageId: null,
+  });
 
   const { toast } = useToast();
   const { user, socketConnected } = useAuth();
@@ -332,14 +891,63 @@ export const ChatInterface: React.FC<{
   }, [getStatus, socketConnected]);
 
   useEffect(() => {
-    if (!isExecuting && !preparingMessage && textareaRef.current)
-      textareaRef.current.focus();
-  }, [isExecuting, hasStarted, preparingMessage]);
+    if (!isExecuting && !preparingMessage) {
+      if (isCompactMode) {
+        compactInputRef.current?.focus({ preventScroll: true });
+      } else if (textareaRef.current) {
+        textareaRef.current.focus();
+      }
+    }
+  }, [isExecuting, hasStarted, preparingMessage, isCompactMode]);
+
+  const handleChatScroll = useCallback(() => {
+    if (!isCompactMode || isProgrammaticScrollRef.current) return;
+    const el = chatScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const scrolledUp = distanceFromBottom > 80;
+    userScrolledUpRef.current = scrolledUp;
+    setShowScrollToBottom((prev) => (prev !== scrolledUp ? scrolledUp : prev));
+  }, [isCompactMode]);
+
+  const scrollToBottom = useCallback((smooth = false) => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    userScrolledUpRef.current = false;
+    setShowScrollToBottom(false);
+    isProgrammaticScrollRef.current = true;
+    el.scrollTo({
+      top: el.scrollHeight,
+      behavior: smooth ? "smooth" : "auto",
+    });
+    requestAnimationFrame(() => {
+      isProgrammaticScrollRef.current = false;
+    });
+  }, []);
 
   // Auto-scroll to bottom whenever messages change or execution state changes
   useEffect(() => {
     const el = chatScrollRef.current;
     if (!el) return;
+
+    if (isCompactMode) {
+      if (userScrolledUpRef.current) return;
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+      }
+      scrollRafRef.current = requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        const container = chatScrollRef.current;
+        if (!container || userScrolledUpRef.current) return;
+        isProgrammaticScrollRef.current = true;
+        container.scrollTop = container.scrollHeight;
+        requestAnimationFrame(() => {
+          isProgrammaticScrollRef.current = false;
+        });
+      });
+      return;
+    }
+
     const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 200;
     if (isNearBottom || isExecuting || preparingMessage) {
       requestAnimationFrame(() => {
@@ -349,7 +957,7 @@ export const ChatInterface: React.FC<{
         });
       });
     }
-  }, [messages, isExecuting, preparingMessage]);
+  }, [messages, isExecuting, preparingMessage, isCompactMode]);
 
   // Track scrolled conversations to force instant scroll to bottom on initial load
   useEffect(() => {
@@ -368,19 +976,37 @@ export const ChatInterface: React.FC<{
       scrolledConversationRef.current !== activeConversationId
     ) {
       scrolledConversationRef.current = activeConversationId;
-      requestAnimationFrame(() => {
-        messagesEndRef.current?.scrollIntoView({
-          behavior: "auto", // Instant scroll for initial load, smooth is too jarring
-          block: "end",
+      if (isCompactMode) {
+        userScrolledUpRef.current = false;
+        setShowScrollToBottom(false);
+        requestAnimationFrame(() => {
+          const el = chatScrollRef.current;
+          if (!el) return;
+          isProgrammaticScrollRef.current = true;
+          el.scrollTop = el.scrollHeight;
+          requestAnimationFrame(() => {
+            isProgrammaticScrollRef.current = false;
+          });
         });
-      });
+      } else {
+        requestAnimationFrame(() => {
+          messagesEndRef.current?.scrollIntoView({
+            behavior: "auto", // Instant scroll for initial load, smooth is too jarring
+            block: "end",
+          });
+        });
+      }
     }
-  }, [activeConversationId, conversationId, convLoading]);
+  }, [activeConversationId, conversationId, convLoading, isCompactMode]);
 
   useEffect(
     () => () => {
       if (rateLimitTimerRef.current)
         window.clearInterval(rateLimitTimerRef.current);
+      if (scrollRafRef.current !== null)
+        cancelAnimationFrame(scrollRafRef.current);
+      if (tokenBufferRef.current.rafId !== null)
+        cancelAnimationFrame(tokenBufferRef.current.rafId);
     },
     [],
   );
@@ -397,8 +1023,21 @@ export const ChatInterface: React.FC<{
   }, [activeConversationId]);
 
   useEffect(() => {
-    onChatStartedChange?.(hasStarted);
-  }, [hasStarted, onChatStartedChange]);
+    if (isCompactMode) {
+      onChatStartedChange?.(
+        hasStarted || messages.length > 0 || isExecuting || preparingMessage,
+      );
+    } else {
+      onChatStartedChange?.(hasStarted);
+    }
+  }, [
+    hasStarted,
+    messages.length,
+    isExecuting,
+    preparingMessage,
+    isCompactMode,
+    onChatStartedChange,
+  ]);
 
   const hasRestoredAgentsRef = useRef<string | null>(null);
 
@@ -478,9 +1117,64 @@ export const ChatInterface: React.FC<{
     }, 500);
   };
 
+  const flushTokenBuffer = useCallback(() => {
+    const buf = tokenBufferRef.current;
+    if (buf.rafId !== null) {
+      cancelAnimationFrame(buf.rafId);
+      buf.rafId = null;
+    }
+    const targetMsgId = buf.agentMessageId;
+    const chunk = buf.content;
+    const nextStatus = buf.status;
+    if (!targetMsgId || (!chunk && !nextStatus)) return;
+    buf.content = "";
+    buf.status = null;
+    buf.lastFlush = performance.now();
+
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.id !== targetMsgId) return m;
+        return {
+          ...m,
+          content: chunk ? (m.content || "") + chunk : m.content,
+          workflowStatus: nextStatus || m.workflowStatus,
+        } as ChatMessage;
+      }),
+    );
+  }, [setMessages]);
+
+  const scheduleTokenFlush = useCallback(
+    (
+      targetMsgId: string,
+      token: string,
+      status: "executing" | "synthesizing",
+    ) => {
+      const buf = tokenBufferRef.current;
+      buf.agentMessageId = targetMsgId;
+      buf.content += token;
+      buf.status = status;
+
+      if (buf.rafId !== null) return;
+
+      const tick = () => {
+        const now = performance.now();
+        if (now - buf.lastFlush >= 32) {
+          buf.rafId = null;
+          flushTokenBuffer();
+        } else {
+          buf.rafId = requestAnimationFrame(tick);
+        }
+      };
+
+      buf.rafId = requestAnimationFrame(tick);
+    },
+    [flushTokenBuffer],
+  );
+
   const handleSubmit = async (
     overrideMessage?: string,
     overrideAgents?: Agent[],
+    fromCompactInput: boolean = false,
   ) => {
     let finalAgents = overrideAgents || selectedAgents;
     if (finalAgents.length === 0 && agents.length > 0) {
@@ -493,7 +1187,12 @@ export const ChatInterface: React.FC<{
         setSelectedAgents([defaultAgent]);
       }
     }
-    const messageText = overrideMessage || input;
+    const messageText =
+      overrideMessage !== undefined
+        ? overrideMessage
+        : isCompactMode
+          ? compactInputRef.current?.getValue() || ""
+          : input;
 
     if (!messageText.trim() && attachedFiles.length === 0) return;
     if (finalAgents.length === 0) {
@@ -537,7 +1236,25 @@ export const ChatInterface: React.FC<{
       return;
     }
 
-    if (!overrideMessage) setInput("");
+    if (fromCompactInput) {
+      compactInputRef.current?.clear();
+    } else if (!overrideMessage) {
+      setInput("");
+    }
+    if (isCompactMode) {
+      userScrolledUpRef.current = false;
+      setShowScrollToBottom(false);
+    }
+    if (tokenBufferRef.current.rafId !== null) {
+      cancelAnimationFrame(tokenBufferRef.current.rafId);
+    }
+    tokenBufferRef.current = {
+      content: "",
+      status: null,
+      rafId: null,
+      lastFlush: 0,
+      agentMessageId: null,
+    };
     retryMessageRef.current = messageText;
     if (isActiveOrchestrationRef) isActiveOrchestrationRef.current = true;
     setPreparingMessage(true);
@@ -610,7 +1327,9 @@ export const ChatInterface: React.FC<{
         }
       }
 
-      await new Promise((r) => setTimeout(r, 50));
+      if (!isCompactMode) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
 
       const userMessage: ChatMessage = {
         id: `msg-${Date.now()}`,
@@ -648,7 +1367,9 @@ export const ChatInterface: React.FC<{
       setIsExecuting(true);
       setIsLoadingLocal(true);
 
-      await new Promise((r) => setTimeout(r, 100));
+      if (!isCompactMode) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
 
       if (!user) {
         guestSessionService.incrementDailyMessageCount();
@@ -685,6 +1406,10 @@ export const ChatInterface: React.FC<{
         onAck: () => {},
         onAgentToken: (agentId, token) => {
           if (finalAgents.length === 1) {
+            if (isCompactMode) {
+              scheduleTokenFlush(agentMessageId, token, "executing");
+              return;
+            }
             setMessages((prev) =>
               prev.map((m) => {
                 if (m.id !== agentMessageId) return m;
@@ -699,11 +1424,15 @@ export const ChatInterface: React.FC<{
         },
         onToken: (agentId, token) => {
           if (agentId === "synthesis") {
+            if (finalAgents.length === 1) return;
+            if (isCompactMode) {
+              scheduleTokenFlush(agentMessageId, token, "synthesizing");
+              return;
+            }
             setMessages((prev) =>
               prev.map((m) => {
                 if (m.id !== agentMessageId) return m;
                 // Ignore the huge synthesis token for single agents, since we streamed it via onAgentToken
-                if (finalAgents.length === 1) return m;
                 return {
                   ...m,
                   content: (m.content || "") + token,
@@ -727,7 +1456,8 @@ export const ChatInterface: React.FC<{
             }),
           );
         },
-        onAgentDone: (agentId, usage) =>
+        onAgentDone: (agentId, usage) => {
+          if (isCompactMode) flushTokenBuffer();
           setMessages((prev) =>
             prev.map((m) => {
               if (m.id !== agentMessageId) return m;
@@ -745,8 +1475,10 @@ export const ChatInterface: React.FC<{
                   ) || [],
               } as ChatMessage;
             }),
-          ),
-        onAgentError: (agentId, errorMsg) =>
+          );
+        },
+        onAgentError: (agentId, errorMsg) => {
+          if (isCompactMode) flushTokenBuffer();
           setMessages((prev) =>
             prev.map((m) => {
               if (m.id !== agentMessageId) return m;
@@ -764,7 +1496,8 @@ export const ChatInterface: React.FC<{
                   ) || [],
               } as ChatMessage;
             }),
-          ),
+          );
+        },
         onWarning: () => {},
         onRateLimit: (rl) => {
           if (rl?.reason === "GUEST_LIMIT_REACHED" || rl?.requiresAuth) {
@@ -794,6 +1527,7 @@ export const ChatInterface: React.FC<{
             agent_name: p.agent_name,
           }),
         onCancelled: () => {
+          if (isCompactMode) flushTokenBuffer();
           setOrchestrationProgress(null);
           setToolExecutions([]);
         },
@@ -817,6 +1551,7 @@ export const ChatInterface: React.FC<{
             ),
           ),
         onDone: (doneData) => {
+          if (isCompactMode) flushTokenBuffer();
           setOrchestrationProgress(null);
           setMessages((prev) =>
             prev.map((m) => {
@@ -863,18 +1598,33 @@ export const ChatInterface: React.FC<{
               } as ChatMessage;
             }),
           );
-          // Force scroll to reveal content after completion
-          setTimeout(() => {
-            messagesEndRef.current?.scrollIntoView({
-              behavior: "smooth",
-              block: "end",
-            });
-          }, 100);
+          if (isCompactMode) {
+            if (!userScrolledUpRef.current) {
+              requestAnimationFrame(() => {
+                const el = chatScrollRef.current;
+                if (!el || userScrolledUpRef.current) return;
+                isProgrammaticScrollRef.current = true;
+                el.scrollTop = el.scrollHeight;
+                requestAnimationFrame(() => {
+                  isProgrammaticScrollRef.current = false;
+                });
+              });
+            }
+          } else {
+            // Force scroll to reveal content after completion
+            setTimeout(() => {
+              messagesEndRef.current?.scrollIntoView({
+                behavior: "smooth",
+                block: "end",
+              });
+            }, 100);
+          }
           // Mark hasStarted so the welcome screen never re-appears after a response
           setHasStarted(true);
         },
         onError: (err) => {
           errorHandled = true;
+          if (isCompactMode) flushTokenBuffer();
           if (err?.error?.includes("rate") || err?.error?.includes("Too many"))
             return;
           setMessages((prev) =>
@@ -917,6 +1667,7 @@ export const ChatInterface: React.FC<{
         });
       }
     } finally {
+      if (isCompactMode) flushTokenBuffer();
       setIsExecuting(false);
       setIsLoadingLocal(false);
       setPreparingMessage(false);
@@ -930,6 +1681,7 @@ export const ChatInterface: React.FC<{
 
   const handleCancelExecution = () => {
     if (!cancelRef.current) return;
+    if (isCompactMode) flushTokenBuffer();
     setIsCancelling(true);
     try {
       cancelRef.current();
@@ -967,26 +1719,79 @@ export const ChatInterface: React.FC<{
     }, 300);
   };
 
+  const handleSubmitRef = useRef(handleSubmit);
+  handleSubmitRef.current = handleSubmit;
+
+  const handleCancelRef = useRef(handleCancelExecution);
+  handleCancelRef.current = handleCancelExecution;
+
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+
+  const selectedAgentsRef = useRef(selectedAgents);
+  selectedAgentsRef.current = selectedAgents;
+
+  const agentsRef = useRef(agents);
+  agentsRef.current = agents;
+
+  const handleCompactSubmit = useCallback((text: string) => {
+    handleSubmitRef.current(text, undefined, true);
+  }, []);
+
+  const handleCompactCancel = useCallback(() => {
+    handleCancelRef.current();
+  }, []);
+
+  const handleFilesUploaded = useCallback(
+    (files: CompactInputAttachedFile[]) => {
+      setAttachedFiles((prev) => [...prev, ...files]);
+    },
+    [],
+  );
+
+  const handleRemoveFile = useCallback((id: string) => {
+    setAttachedFiles((prev) => prev.filter((f) => f.id !== id));
+  }, []);
+
+  const handlePromptSelect = useCallback(
+    (prompt: string) => {
+      if (isCompactMode) {
+        compactInputRef.current?.setValue(prompt);
+        compactInputRef.current?.focus({ preventScroll: true });
+      } else {
+        setInput(prompt);
+        textareaRef.current?.focus();
+      }
+    },
+    [isCompactMode],
+  );
+
+  const handleOpenWorkflow = useCallback(() => {
+    setWorkflowDialogOpen(true);
+  }, []);
+
   const handleRetryMessage = useCallback(
     async (messageId: string) => {
-      const idx = messages.findIndex((m) => m.id === messageId);
-      if (idx > 0 && messages[idx - 1].type === "user") {
-        const prev = messages[idx - 1];
-        const failed = messages[idx];
+      const currentMessages = messagesRef.current;
+      const currentAgents = agentsRef.current;
+      const idx = currentMessages.findIndex((m) => m.id === messageId);
+      if (idx > 0 && currentMessages[idx - 1].type === "user") {
+        const prev = currentMessages[idx - 1];
+        const failed = currentMessages[idx];
 
         let agentsToRetry: Agent[] = [];
         if (failed.agentTraces && failed.agentTraces.length > 0) {
           agentsToRetry = failed.agentTraces
-            .map((t) => agents.find((a) => a.id === t.agentId))
+            .map((t) => currentAgents.find((a) => a.id === t.agentId))
             .filter(Boolean) as Agent[];
         } else if (failed.agentResponses && failed.agentResponses.length > 0) {
           agentsToRetry = failed.agentResponses
-            .map((ar) => agents.find((a) => a.id === ar.agentId))
+            .map((ar) => currentAgents.find((a) => a.id === ar.agentId))
             .filter(Boolean) as Agent[];
         }
 
         if (agentsToRetry.length === 0) {
-          agentsToRetry = selectedAgents;
+          agentsToRetry = selectedAgentsRef.current;
         }
 
         if (!agentsToRetry.length) {
@@ -1001,24 +1806,26 @@ export const ChatInterface: React.FC<{
         setSelectedAgents(agentsToRetry);
 
         // Execute the retry using handleSubmit directly
-        handleSubmit(prev.content, agentsToRetry);
+        handleSubmitRef.current(prev.content, agentsToRetry);
       }
     },
-    [messages, selectedAgents, agents, toast],
+    [toast],
   );
 
-  const togglePrivateChat = () => {
-    const newSave = !saveToConversation;
-    setSaveToConversation(newSave);
-    if (!newSave) {
-      setConversationId(null);
-      setMessages([]);
-      setHasStarted(false);
-      onConversationChange?.(null);
-    } else {
-      setConversationId(null);
-    }
-  };
+  const togglePrivateChat = useCallback(() => {
+    setSaveToConversation((prevSave) => {
+      const newSave = !prevSave;
+      if (!newSave) {
+        setConversationId(null);
+        setMessages([]);
+        setHasStarted(false);
+        onConversationChange?.(null);
+      } else {
+        setConversationId(null);
+      }
+      return newSave;
+    });
+  }, [setConversationId, setMessages, setHasStarted, onConversationChange]);
 
   const isInputDisabled =
     isLoadingLocal ||
@@ -1031,36 +1838,54 @@ export const ChatInterface: React.FC<{
   const isActive = isExecuting || preparingMessage;
 
   // ── Inline status line — only system-level states, not execution progress ───
-  let statusLineNode = null;
   const isCurrentlyConnected =
     socketConnected ||
     connectionStatus === "connected" ||
     socketService.isConnected();
 
-  if (!isCurrentlyConnected && connectionStatus === "disconnected") {
-    statusLineNode = (
-      <div className="status-line status-line-error">
-        <WifiOff className="w-3 h-3" />
-        <span>Connecting…</span>
-      </div>
-    );
-  } else if (rateLimitedUntil && Date.now() < rateLimitedUntil) {
-    statusLineNode = (
-      <div className="status-line status-line-warn">
-        Rate limited — wait {Math.ceil((rateLimitedUntil - Date.now()) / 1000)}s
-      </div>
-    );
-  } else if (isCancelling) {
-    statusLineNode = (
-      <div className="status-line">
-        <Loader2 className="w-3 h-3 animate-spin" />
-        <span>Cancelling…</span>
-      </div>
-    );
-  }
+  const statusLineKind =
+    !isCurrentlyConnected && connectionStatus === "disconnected"
+      ? "disconnected"
+      : rateLimitedUntil && Date.now() < rateLimitedUntil
+        ? "rateLimited"
+        : isCancelling
+          ? "cancelling"
+          : null;
 
-  // ── Bottom input ─────────────────────────────────────────────────────────────
-  const inputAreaNode = (
+  const rateLimitSecondsRemaining =
+    statusLineKind === "rateLimited" && rateLimitedUntil
+      ? Math.ceil((rateLimitedUntil - Date.now()) / 1000)
+      : 0;
+
+  const statusLineNode = useMemo(() => {
+    if (statusLineKind === "disconnected") {
+      return (
+        <div className="status-line status-line-error">
+          <WifiOff className="w-3 h-3" />
+          <span>Connecting…</span>
+        </div>
+      );
+    }
+    if (statusLineKind === "rateLimited") {
+      return (
+        <div className="status-line status-line-warn">
+          Rate limited — wait {rateLimitSecondsRemaining}s
+        </div>
+      );
+    }
+    if (statusLineKind === "cancelling") {
+      return (
+        <div className="status-line">
+          <Loader2 className="w-3 h-3 animate-spin" />
+          <span>Cancelling…</span>
+        </div>
+      );
+    }
+    return null;
+  }, [statusLineKind, rateLimitSecondsRemaining]);
+
+  // ── Bottom input (classic mode) ──────────────────────────────────────────────
+  const inputAreaNode = isCompactMode ? null : (
     <div className="input-area-root">
       {/* Agent selector & toolbar row - hidden in compact mode as it lives at top */}
       {!isCompactMode && (
@@ -1207,287 +2032,20 @@ export const ChatInterface: React.FC<{
 
       {/* Compact Mode Header (Top Agents & Tooling Bar) */}
       {isCompactMode && (
-        <div className="flex items-center justify-between px-5 py-3 border-b border-border/30 bg-muted/5 shrink-0 relative">
-          {/* Dynamic Real Agents Mapping */}
-          <div className="flex items-center gap-2.5 overflow-x-auto hide-scrollbar scroll-smooth flex-1 min-w-0 pr-4">
-            {/* New Chat Action Button */}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 w-7 p-0 rounded-full bg-white/[0.05] border border-white/[0.1] text-foreground hover:bg-white/[0.1] hover:text-primary transition-all shrink-0"
-                  aria-label="Start new chat"
-                  onClick={onNewSession}
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" className="text-xs font-medium">
-                New Chat
-              </TooltipContent>
-            </Tooltip>
-
-            {/* Render Injected History Sidebar Button */}
-            {renderHistoryButton}
-
-            {/* Workflow Action Button - Repositioned to left side cluster */}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 w-7 p-0 rounded-full bg-white/[0.05] border border-white/[0.1] text-foreground hover:bg-white/[0.1] hover:text-primary transition-all shrink-0"
-                  aria-label="Open autonomous workflow"
-                  onClick={() => setWorkflowDialogOpen(true)}
-                >
-                  <Workflow className="w-3.5 h-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" className="text-xs font-medium">
-                Workflows
-              </TooltipContent>
-            </Tooltip>
-
-            {/* Micro Selector for adding & exploring deeper choice queue */}
-            <AgentSelector
-              agents={agents}
-              selectedAgents={selectedAgents}
-              onAgentsChange={setSelectedAgents}
-              compactMode={true}
-            />
-
-            <div className="h-4 w-px bg-border/40 mx-0.5 shrink-0" />
-
-            {/* 1. Always show Selected Agents first (in selection order) */}
-            {selectedAgents.map((agent) => {
-              const selectionIndex = selectedAgents.findIndex(
-                (a) => a.id === agent.id,
-              );
-              return (
-                <Tooltip key={agent.id}>
-                  <TooltipTrigger asChild>
-                    <button
-                      onClick={() => {
-                        setSelectedAgents((prev) =>
-                          prev.filter((a) => a.id !== agent.id),
-                        );
-                      }}
-                      className="flex-shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-full border transition-all text-[11px] font-bold bg-primary/10 border-primary/30 text-foreground shadow-sm animate-in fade-in slide-in-from-left-1 duration-300"
-                    >
-                      <span className="w-3.5 h-3.5 flex items-center justify-center bg-primary text-primary-foreground text-[9px] font-black rounded-full">
-                        {selectionIndex + 1}
-                      </span>
-                      <span
-                        className="w-1.5 h-1.5 rounded-full"
-                        style={{ backgroundColor: agent.color || "#d1d5db" }}
-                      />
-                      {agent.name}
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom" className="text-xs font-medium">
-                    Remove {agent.name}
-                  </TooltipContent>
-                </Tooltip>
-              );
-            })}
-
-            {/* New Integrated Chevron & Dynamic Expansion Flow */}
-            <div className="flex items-center gap-2">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    onClick={() =>
-                      setAgentsToolbarExpanded(!agentsToolbarExpanded)
-                    }
-                    className={cn(
-                      "h-6 w-6 flex items-center justify-center rounded-full transition-all duration-300",
-                      "hover:bg-primary/20 border border-border/50 text-muted-foreground hover:text-primary shadow-sm",
-                      agentsToolbarExpanded
-                        ? "bg-primary/10 text-primary rotate-180 border-primary/30"
-                        : "bg-muted/20 hover:scale-110",
-                    )}
-                    aria-label={
-                      agentsToolbarExpanded
-                        ? "Collapse available agents"
-                        : "Expand available agents"
-                    }
-                  >
-                    {agentsToolbarExpanded ? (
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                    ) : (
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" className="text-xs font-medium">
-                  {agentsToolbarExpanded ? "Collapse agents" : "Expand agents"}
-                </TooltipContent>
-              </Tooltip>
-
-              {/* Conditionally render based on user requirement */}
-              {(() => {
-                const available = agents.filter(
-                  (a) => !selectedAgents.some((sa) => sa.id === a.id),
-                );
-                if (available.length === 0) return null;
-
-                if (agentsToolbarExpanded) {
-                  // Render FULL row if expanded
-                  return (
-                    <div className="flex items-center gap-2 animate-in slide-in-from-left-2 fade-in duration-300">
-                      {available.map((agent) => (
-                        <Tooltip key={agent.id}>
-                          <TooltipTrigger asChild>
-                            <button
-                              onClick={() =>
-                                setSelectedAgents((prev) => [...prev, agent])
-                              }
-                              className="flex-shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-full border border-transparent bg-transparent opacity-60 hover:opacity-100 hover:bg-muted/30 text-muted-foreground transition-all text-[11px] font-medium"
-                            >
-                              <span
-                                className="w-1.5 h-1.5 rounded-full"
-                                style={{
-                                  backgroundColor: agent.color || "#d1d5db",
-                                }}
-                              />
-                              {agent.name}
-                            </button>
-                          </TooltipTrigger>
-                          <TooltipContent
-                            side="bottom"
-                            className="text-xs font-medium max-w-xs"
-                          >
-                            {agent.description
-                              ? `${agent.name} — ${agent.description}`
-                              : agent.name}
-                          </TooltipContent>
-                        </Tooltip>
-                      ))}
-                    </div>
-                  );
-                } else {
-                  // COLLAPSED: show EXACTLY ONE dynamic cycling agent
-                  const cyclingAgent =
-                    available[cyclingAgentIndex % available.length];
-                  return (
-                    <Tooltip key={`cycle-${cyclingAgent.id}`}>
-                      <TooltipTrigger asChild>
-                        <button
-                          key={`cycle-${cyclingAgent.id}`}
-                          onClick={() =>
-                            setSelectedAgents((prev) => [...prev, cyclingAgent])
-                          }
-                          className="flex-shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-full border border-transparent bg-transparent opacity-50 hover:opacity-100 hover:bg-muted/30 text-muted-foreground transition-all duration-700 text-[11px] font-medium animate-in fade-in zoom-in-95"
-                        >
-                          <span
-                            className="w-1.5 h-1.5 rounded-full animate-pulse"
-                            style={{
-                              backgroundColor: cyclingAgent.color || "#d1d5db",
-                            }}
-                          />
-                          <span className="text-muted-foreground/80 hover:text-foreground font-medium">
-                            {cyclingAgent.name}
-                          </span>
-                        </button>
-                      </TooltipTrigger>
-                      <TooltipContent
-                        side="bottom"
-                        className="text-xs font-medium max-w-xs"
-                      >
-                        {cyclingAgent.description
-                          ? `${cyclingAgent.name} — ${cyclingAgent.description}`
-                          : cyclingAgent.name}
-                      </TooltipContent>
-                    </Tooltip>
-                  );
-                }
-              })()}
-            </div>
-          </div>
-
-          {/* Functional Tooling */}
-          <div className="flex items-center gap-3 ml-auto flex-shrink-0">
-            <div className="flex items-center gap-2 border-r border-border/40 pr-3 mr-1.5">
-              {/* Mini Execution Mode Toggle */}
-              <div className="hidden sm:flex bg-muted/50 p-0.5 rounded-md border border-border/30">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      onClick={() => setExecutionMode("sequential")}
-                      className={`px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded transition-all ${executionMode === "sequential" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground/60 hover:text-foreground"}`}
-                    >
-                      Seq
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom" className="text-xs font-medium">
-                    Sequential Mode
-                  </TooltipContent>
-                </Tooltip>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      onClick={() => setExecutionMode("parallel")}
-                      className={`px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded transition-all ${executionMode === "parallel" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground/60 hover:text-foreground"}`}
-                    >
-                      Par
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom" className="text-xs font-medium">
-                    Parallel Mode
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-
-              {/* Private Mode */}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    onClick={togglePrivateChat}
-                    className={`h-6 w-6 flex items-center justify-center rounded border transition-colors ${!saveToConversation ? "bg-amber-500/10 border-amber-500/30 text-amber-500" : "bg-transparent border-border/30 text-muted-foreground hover:text-foreground"}`}
-                  >
-                    {saveToConversation ? (
-                      <LockOpen className="w-3 h-3" />
-                    ) : (
-                      <Lock className="w-3 h-3" />
-                    )}
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" className="text-xs font-medium">
-                  {saveToConversation
-                    ? "Save to History (Click for Private)"
-                    : "Private Mode (Not Saved)"}
-                </TooltipContent>
-              </Tooltip>
-            </div>
-
-            {/* Actual Dynamic Socket Streaming Status */}
-            <div
-              className={`flex items-center gap-1.5 text-[10px] tracking-wider uppercase font-bold select-none transition-colors ${
-                connectionStatus === "connected"
-                  ? "text-primary/80"
-                  : connectionStatus === "connecting"
-                    ? "text-amber-500/80"
-                    : "text-destructive/80"
-              }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  connectionStatus === "connected"
-                    ? "bg-primary"
-                    : connectionStatus === "connecting"
-                      ? "bg-amber-500"
-                      : "bg-destructive"
-                } ${isExecuting || connectionStatus === "connecting" ? "animate-pulse" : ""}`}
-              />
-              {connectionStatus === "connected"
-                ? isExecuting
-                  ? "STREAMING"
-                  : "READY"
-                : connectionStatus.toUpperCase()}
-            </div>
-          </div>
-        </div>
+        <CompactHeader
+          onNewSession={onNewSession}
+          renderHistoryButton={renderHistoryButton}
+          onOpenWorkflow={handleOpenWorkflow}
+          agents={agents}
+          selectedAgents={selectedAgents}
+          onAgentsChange={setSelectedAgents}
+          executionMode={executionMode}
+          onExecutionModeChange={setExecutionMode}
+          saveToConversation={saveToConversation}
+          onTogglePrivateChat={togglePrivateChat}
+          connectionStatus={connectionStatus}
+          isExecuting={isExecuting}
+        />
       )}
 
       {messages.length === 0 &&
@@ -1497,59 +2055,85 @@ export const ChatInterface: React.FC<{
       !convLoading ? (
         /* ── Welcome state ───────────────────────────────────────────────────── */
         <div className="flex-1 flex flex-col overflow-y-auto">
-          <WelcomeScreen
-            onPromptSelect={(prompt) => {
-              setInput(prompt);
-              textareaRef.current?.focus();
-            }}
+          <MemoizedWelcomeScreen
+            onPromptSelect={handlePromptSelect}
             hideHeader={isCompactMode}
           />
         </div>
       ) : (
         /* ── Active chat ─────────────────────────────────────────────────────── */
-        <div
-          ref={chatScrollRef}
-          className="flex-1 overflow-y-auto px-2 md:px-6 py-4"
-        >
-          <div className="max-w-5xl 2xl:max-w-6xl mx-auto w-full">
-            <div className="flex items-center justify-end mb-3">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setExportDialogOpen(true)}
-                className="gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-                disabled={messages.length === 0}
-              >
-                <Download className="w-3.5 h-3.5" /> Export
-              </Button>
-            </div>
-            <MessageList
-              messages={messages}
-              isLoading={isLoadingLocal || isExecuting}
-              onRetryMessage={handleRetryMessage}
-              isCompactMode={isCompactMode}
-              activeAgentName={orchestrationProgress?.agent_name}
-            />
-            {/* In-chat agent loading card — only shown in classic mode while executing */}
-            {isExecuting && !isCompactMode && (
-              <AgentLoadingCard
-                step={orchestrationProgress?.step}
-                total={orchestrationProgress?.total}
-                agentName={orchestrationProgress?.agent_name}
-                agentNames={selectedAgents.map((a) => a.name)}
+        <div className="flex-1 min-h-0 relative overflow-hidden flex flex-col">
+          <div
+            ref={chatScrollRef}
+            onScroll={isCompactMode ? handleChatScroll : undefined}
+            style={isCompactMode ? { overflowAnchor: "none" } : undefined}
+            className="flex-1 min-h-0 overflow-y-auto px-2 md:px-6 py-4"
+          >
+            <div className="max-w-5xl 2xl:max-w-6xl mx-auto w-full">
+              <div className="flex items-center justify-end mb-3">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setExportDialogOpen(true)}
+                  className="gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                  disabled={messages.length === 0}
+                >
+                  <Download className="w-3.5 h-3.5" /> Export
+                </Button>
+              </div>
+              <MemoizedMessageList
+                messages={messages}
+                isLoading={isLoadingLocal || isExecuting}
+                onRetryMessage={handleRetryMessage}
                 isCompactMode={isCompactMode}
+                activeAgentName={orchestrationProgress?.agent_name}
               />
-            )}
-            {/* Scroll anchor — always kept at bottom to enable auto-scroll */}
-            <div ref={messagesEndRef} className="h-2" />
+              {/* In-chat agent loading card — only shown in classic mode while executing */}
+              {isExecuting && !isCompactMode && (
+                <AgentLoadingCard
+                  step={orchestrationProgress?.step}
+                  total={orchestrationProgress?.total}
+                  agentName={orchestrationProgress?.agent_name}
+                  agentNames={selectedAgents.map((a) => a.name)}
+                  isCompactMode={isCompactMode}
+                />
+              )}
+              {/* Scroll anchor — always kept at bottom to enable auto-scroll */}
+              <div ref={messagesEndRef} className="h-2" />
+            </div>
           </div>
+          {isCompactMode && showScrollToBottom && (
+            <button
+              type="button"
+              onClick={() => scrollToBottom(true)}
+              aria-label="Scroll to bottom"
+              className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-background/95 border border-border/60 shadow-lg text-xs font-medium text-foreground hover:bg-muted transition-colors"
+            >
+              <ArrowDown className="w-3.5 h-3.5 text-primary" />
+              <span>Latest</span>
+            </button>
+          )}
         </div>
       )}
 
       {/* Bottom input area — always rendered */}
-      <div className="flex-shrink-0 border-t border-border/30 bg-background/80 backdrop-blur-md pb-4">
+      <div
+        className={`flex-shrink-0 border-t border-border/30 pb-4 ${
+          isCompactMode
+            ? "bg-background/95"
+            : "bg-background/80 backdrop-blur-md"
+        }`}
+      >
         {!user && (
-          <div className={`max-w-${messages.length === 0 ? "2xl" : "5xl"} 2xl:max-w-${messages.length === 0 ? "3xl" : "6xl"} mx-auto w-full px-4 pt-2.5 pb-1 flex items-center justify-between text-xs text-muted-foreground`}>
+          <div
+            className={`${
+              isCompactMode
+                ? "max-w-5xl 2xl:max-w-6xl"
+                : messages.length === 0
+                  ? "max-w-2xl 2xl:max-w-3xl"
+                  : "max-w-5xl 2xl:max-w-6xl"
+            } mx-auto w-full px-4 pt-2.5 pb-1 flex items-center justify-between text-xs text-muted-foreground`}
+          >
             <div className="flex items-center gap-2">
               <span className={`w-2 h-2 rounded-full ${guestMessageCount >= 5 ? "bg-amber-500" : "bg-primary animate-pulse"}`} />
               <span className="font-semibold text-foreground">Guest Sandbox Mode:</span>
@@ -1566,9 +2150,32 @@ export const ChatInterface: React.FC<{
           </div>
         )}
         <div
-          className={`max-w-${messages.length === 0 ? "2xl" : "5xl"} 2xl:max-w-${messages.length === 0 ? "3xl" : "6xl"} mx-auto w-full`}
+          className={`${
+            isCompactMode
+              ? "max-w-5xl 2xl:max-w-6xl"
+              : messages.length === 0
+                ? "max-w-2xl 2xl:max-w-3xl"
+                : "max-w-5xl 2xl:max-w-6xl"
+          } mx-auto w-full`}
         >
-          {inputAreaNode}
+          {isCompactMode ? (
+            <CompactChatInput
+              ref={compactInputRef}
+              attachedFiles={attachedFiles}
+              onFilesUploaded={handleFilesUploaded}
+              onRemoveFile={handleRemoveFile}
+              isInputDisabled={isInputDisabled}
+              sendDisabled={sendDisabled}
+              isCancelling={isCancelling}
+              isExecuting={isExecuting}
+              preparingMessage={preparingMessage}
+              onSubmit={handleCompactSubmit}
+              onCancel={handleCompactCancel}
+              statusLineNode={statusLineNode}
+            />
+          ) : (
+            inputAreaNode
+          )}
         </div>
       </div>
 
